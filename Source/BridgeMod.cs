@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using HarmonyLib;
 using RimWorld;
@@ -8,145 +9,129 @@ using Verse;
 namespace SilversolRJWAnimBridge
 {
     [StaticConstructorOnStartup]
-    public static class BridgeBootstrap
+    public static class BridgeMod
     {
-        // Known Workshop IDs / folder names of your 6 Silversol mods
-        private static readonly HashSet<string> SilversolKeywords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        // Add any extra Silversol or DMS - Synthetic defName substrings here if needed
+        private static readonly string[] TargetRaceKeywords =
         {
-            "maidnoid",
-            "azurtrail",
-            "magnafortress",
-            "magna fortress",
-            "sortielion",
-            "stormmarina",
-            "steelvivian",
-            "silversol"
+            "Silversol",
+            "DMS_Synthetic",
+            "DMS_Synthroid",
+            "DMS_BigSister",
+            "DMS_Lady",
+            "DMS_Maiden"
         };
 
-        static BridgeBootstrap()
+        // RJW bionic/artificial part defNames (won't crash if missing)
+        private static readonly string[] DefaultVaginaDefs = { "BionicVagina", "HydraulicVagina", "Vagina" };
+        private static readonly string[] DefaultBreastDefs = { "BionicBreasts", "HydraulicBreasts", "Breasts" };
+        private static readonly string[] DefaultAnusDefs   = { "BionicAnus", "HydraulicAnus", "Anus" };
+
+        static BridgeMod()
         {
-            var harmony = new Harmony("local.silversol.rjwanimbridge");
-            harmony.PatchAll(Assembly.GetExecutingAssembly());
+            var harmony = new Harmony("com.user.silversol.rjw.animbridge");
 
-            // Dynamically patch RJW Animations 2.0 & ElToro mod checks if loaded
-            PatchRJWAndElToro(harmony);
+            // 1. Patch RJW eligibility checks if RJW is loaded
+            TryPatchMethod(harmony, "rjw.xxx", "can_do_loving",
+                postfix: new HarmonyMethod(typeof(BridgeMod), nameof(AllowTargetMechPostfix)));
+            TryPatchMethod(harmony, "rjw.xxx", "is_human",
+                postfix: new HarmonyMethod(typeof(BridgeMod), nameof(AllowTargetMechPostfix)));
+            TryPatchMethod(harmony, "rjw.xxx", "is_mechanoid",
+                postfix: null); // kept intact so they remain mechanoids
 
-            Log.Message("[SilversolRJWAnimBridge] Loaded v2. Silversol mechanoids enabled for RJW Animations 2.0 & ElToro mods without race changes.");
+            // 2. Patch Pawn.SpawnSetup to auto-add bionic parts on spawn/load
+            var spawnSetup = AccessTools.Method(typeof(Pawn), nameof(Pawn.SpawnSetup), new[] { typeof(Map), typeof(bool) });
+            if (spawnSetup != null)
+            {
+                harmony.Patch(spawnSetup, postfix: new HarmonyMethod(typeof(BridgeMod), nameof(OnPawnSpawnSetup)));
+            }
+
+            Log.Message("[SilversolRJWAnimBridge] Loaded with Silversol + DMS Synthetic support & auto-bionic parts.");
         }
 
-        public static bool IsSilversolMech(Pawn pawn)
+        private static void TryPatchMethod(Harmony harmony, string typeName, string methodName, HarmonyMethod prefix = null, HarmonyMethod postfix = null)
         {
-            if (pawn?.def == null) return false;
-            if (pawn.RaceProps == null || !pawn.RaceProps.IsMechanoid) return false;
-
-            string modId = pawn.def.modContentPack?.PackageId ?? "";
-            string modName = pawn.def.modContentPack?.Name ?? "";
-            string defName = pawn.def.defName ?? "";
-
-            foreach (var kw in SilversolKeywords)
+            try
             {
-                if (modId.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    modName.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    defName.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0)
-                {
+                Type type = AccessTools.TypeByName(typeName);
+                if (type == null) return;
+
+                MethodInfo method = AccessTools.Method(type, methodName);
+                if (method == null) return;
+
+                harmony.Patch(method, prefix: prefix, postfix: postfix);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning($"[SilversolRJWAnimBridge] Could not patch {typeName}.{methodName}: {ex.Message}");
+            }
+        }
+
+        public static bool IsTargetMech(Pawn pawn)
+        {
+            if (pawn?.def?.defName == null) return false;
+            string name = pawn.def.defName;
+            for (int i = 0; i < TargetRaceKeywords.Length; i++)
+            {
+                if (name.IndexOf(TargetRaceKeywords[i], StringComparison.OrdinalIgnoreCase) >= 0)
                     return true;
-                }
             }
             return false;
         }
 
-        private static void PatchRJWAndElToro(Harmony harmony)
+        // Allows Silversol & DMS Synthetics to pass RJW loving/animation checks
+        public static void AllowTargetMechPostfix(Pawn pawn, ref bool __result)
         {
-            // Target Rimworld Animations 2.0, RJW core, and ElToro utility classes dynamically
-            string[] targetTypes = new[]
-            {
-                "Rimworld_Animations.AnimationUtility",
-                "Rimworld_Animations.GroupAnimationDef",
-                "rjw.xxx",
-                "ElToro.Anims.AnimationUtility",
-                "ElToro.BAddon.BestialityHelper",
-                "ElToro.BAddon.BAddonUtility",
-                "ElToro_BAddon.BestialityHelper"
-            };
-
-            string[] targetMethodNames = new[]
-            {
-                "can_do_loving",
-                "can_do_anim",
-                "is_human",
-                "IsHuman",
-                "CanParticipate",
-                "IsValidHuman",
-                "IsValidPartner",
-                "CanDoBestiality"
-            };
-
-            foreach (var typeName in targetTypes)
-            {
-                var type = AccessTools.TypeByName(typeName);
-                if (type == null) continue;
-
-                foreach (var methodName in targetMethodNames)
-                {
-                    var method = AccessTools.Method(type, methodName, new[] { typeof(Pawn) });
-                    if (method != null && method.ReturnType == typeof(bool))
-                    {
-                        harmony.Patch(method, postfix: new HarmonyMethod(typeof(BridgeBootstrap), nameof(AllowSilversolPostfix)));
-                        Log.Message($"[SilversolRJWAnimBridge] Patched {typeName}.{method.Name}");
-                    }
-                }
-            }
-
-            // Fallback: scan any loaded ElToro assembly for bool methods taking a single Pawn parameter
-            // named with human/valid/can/anim/bestiality keywords
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                string asmName = assembly.GetName().Name ?? "";
-                if (asmName.IndexOf("ElToro", StringComparison.OrdinalIgnoreCase) < 0)
-                    continue;
-
-                Type[] types;
-                try
-                {
-                    types = assembly.GetTypes();
-                }
-                catch
-                {
-                    continue;
-                }
-
-                foreach (var t in types)
-                {
-                    foreach (var m in t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
-                    {
-                        if (m.ReturnType != typeof(bool)) continue;
-                        var p = m.GetParameters();
-                        if (p.Length != 1 || p[0].ParameterType != typeof(Pawn)) continue;
-
-                        string mn = m.Name.ToLowerInvariant();
-                        if (mn.Contains("human") || mn.Contains("can_") || mn.Contains("isvalid"))
-                        {
-                            try
-                            {
-                                harmony.Patch(m, postfix: new HarmonyMethod(typeof(BridgeBootstrap), nameof(AllowSilversolPostfix)));
-                                Log.Message($"[SilversolRJWAnimBridge] Dynamically patched ElToro: {t.FullName}.{m.Name}");
-                            }
-                            catch
-                            {
-                                // Skip unpatchable/generic methods safely
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        public static void AllowSilversolPostfix(Pawn pawn, ref bool __result)
-        {
-            if (!__result && IsSilversolMech(pawn))
+            if (__result || pawn == null) return;
+            if (IsTargetMech(pawn))
             {
                 __result = true;
             }
+        }
+
+        // Automatically adds Bionic Vagina, Breasts, and Anus if missing
+        public static void OnPawnSpawnSetup(Pawn __instance, Map map, bool respawningAfterLoad)
+        {
+            if (__instance == null || !IsTargetMech(__instance) || __instance.health?.hediffSet == null)
+                return;
+
+            try
+            {
+                EnsurePart(__instance, DefaultVaginaDefs, "Vagina", "Genitals");
+                EnsurePart(__instance, DefaultBreastDefs, "Breasts", "Chest");
+                EnsurePart(__instance, DefaultAnusDefs, "Anus", "Anus");
+            }
+            catch (Exception ex)
+            {
+                Log.Warning($"[SilversolRJWAnimBridge] Failed to add parts to {__instance.LabelShort}: {ex.Message}");
+            }
+        }
+
+        private static void EnsurePart(Pawn pawn, string[] candidateDefNames, string matchKeyword, string preferredBodyPartKeyword)
+        {
+            // Skip if the pawn already has any matching RJW part hediff
+            bool alreadyHas = pawn.health.hediffSet.hediffs.Any(h =>
+                h?.def?.defName != null &&
+                h.def.defName.IndexOf(matchKeyword, StringComparison.OrdinalIgnoreCase) >= 0);
+
+            if (alreadyHas) return;
+
+            // Find the first valid HediffDef from our preferred list
+            HediffDef hediffDef = null;
+            foreach (string defName in candidateDefNames)
+            {
+                hediffDef = DefDatabase<HediffDef>.GetNamedSilentFail(defName);
+                if (hediffDef != null) break;
+            }
+
+            if (hediffDef == null) return;
+
+            // Try to attach to the matching body part (Genitals / Chest / Anus), or null for whole-body fallback
+            BodyPartRecord targetPart = pawn.RaceProps?.body?.AllParts?.FirstOrDefault(p =>
+                p?.def?.defName != null &&
+                p.def.defName.IndexOf(preferredBodyPartKeyword, StringComparison.OrdinalIgnoreCase) >= 0);
+
+            pawn.health.AddHediff(hediffDef, targetPart);
         }
     }
 }
