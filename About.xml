@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <name>Silversol - RJW Animations 2.0 &amp; ElToro Bridge</name>
+  <author>YourName</author>
+  <packageId>local.silversol.rjwanimbridge</packageId>
+  <supportedVersions>
+    <li>1.5</li>
+    <li>1.6</li>
+    <li>1.7</li>
+  </supportedVersions>
+  <description>Allows all Silversol mechanoids to use Rimworld Animations 2.0, ElToro's mods (Bestiality Animations, BAddon, etc.), and all animation add-ons without changing their race from Mechanoid.</description>
+  <modDependencies>
+    <li>
+      <packageId>brrainz.harmony</packageId>
+      <displayName>Harmony</displayName>
+    </li>
+    <li>
+      <packageId>rim.job.world</packageId>
+      <displayName>RimJobWorld</displayName>
+    </li>
+    <li>
+      <packageId>c0ffee.rimworld.animations</packageId>
+      <displayName>Rimworld Animations 2.0</displayName>
+    </li>
+  </modDependencies>
+  <loadAfter>
+    <li>rim.job.world</li>
+    <li>c0ffee.rimworld.animations</li>
+    <li>Teacher.UAP</li>
+    <li>Tory187.RJWAnimAddons.SeXtra2</li>
+    <li>ElToro.Anims</li>
+    <li>ElToro.BAddon</li>
+    <li>ElToro.Bestiality</li>
+    <li>ElToro.MAddon</li>
+  </loadAfter>
+</ModMetaData>
